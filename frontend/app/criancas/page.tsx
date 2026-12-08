@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError, api, getAccess } from "@/lib/api";
 import Sidebar from "@/components/Sidebar";
@@ -10,6 +10,15 @@ type SchedEntry = { weekday: number; start_time: string; end_time: string; subje
 type Activity = {
   id: string; title: string; weekday?: number | null; start_time: string; end_time: string;
   recurrence: string; travel_before_min: number; travel_after_min: number; is_blocking: boolean;
+};
+
+type YearCounts = { schedules: number; activities: number; homeworks: number; images: number; notifications: number };
+type YearInfo = {
+  school_year: number;
+  grade_level?: string | null;
+  school_name?: string | null;
+  counts: YearCounts;
+  years_with_homeworks: number[];
 };
 
 const DAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -25,6 +34,17 @@ export default function CriancasPage() {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // RF-26.12: ano letivo / rollover (fluxo em 2 etapas)
+  const [yearInfo, setYearInfo] = useState<YearInfo | null>(null);
+  const [yearBusy, setYearBusy] = useState(false);
+  const [showYearPanel, setShowYearPanel] = useState(false);
+  const [yNewYear, setYNewYear] = useState(() => new Date().getFullYear() + 1);
+  const [yNewGrade, setYNewGrade] = useState("");
+  const [yNewSchool, setYNewSchool] = useState("");
+  const [yConfirm, setYConfirm] = useState("");
+  const yearPanelRef = useRef<HTMLDivElement>(null);
+  const importRef = useRef<HTMLDivElement>(null);
 
   // form grade
   const [gDay, setGDay] = useState(0);
@@ -56,6 +76,20 @@ export default function CriancasPage() {
     setActivities(ag.activities);
   }, []);
 
+  const loadYear = useCallback(async (cid: string) => {
+    if (!cid) return;
+    setYearBusy(true);
+    try {
+      const info = await api<YearInfo>(`/children/${cid}/school-year`);
+      setYearInfo(info);
+      setYNewYear(info.school_year + 1);
+    } catch {
+      setYearInfo(null);
+    } finally {
+      setYearBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!getAccess()) return;
     loadChildren().catch(() => router.push("/login"));
@@ -63,11 +97,15 @@ export default function CriancasPage() {
 
   useEffect(() => {
     if (childId) {
+      setYearInfo(null);
+      setShowYearPanel(false);
+      setYConfirm("");
       loadAgenda(childId).catch((e) => setMsg(e instanceof Error ? e.message : "Falha."));
+      loadYear(childId);
       loadAccess(childId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [childId, loadAgenda]);
+  }, [childId, loadAgenda, loadYear]);
 
   async function loadAccess(cid: string) {
     setShownCode(null);
@@ -78,6 +116,51 @@ export default function CriancasPage() {
       setAccessMeta(m);
     } catch {
       setAccessMeta(null);
+    }
+  }
+
+  // RF-26.12: foco no painel ao abrir (a11y)
+  useEffect(() => {
+    if (showYearPanel) yearPanelRef.current?.focus();
+  }, [showYearPanel]);
+
+  function openYearPanel() {
+    setMsg(null);
+    setShowYearPanel(true);
+  }
+
+  async function rolloverYear(e: React.FormEvent) {
+    e.preventDefault();
+    if (!childId || !yearInfo) return;
+    if (busy || yearBusy) return;
+    if (yConfirm !== `INICIAR ${yNewYear}`) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api(`/children/${childId}/school-year/rollover`, {
+        method: "POST",
+        body: JSON.stringify({
+          from_year: yearInfo.school_year,
+          school_year: yNewYear,
+          grade_level: yNewGrade || null,
+          school_name: yNewSchool || null,
+          confirm: yConfirm,
+        }),
+      });
+      setMsg(`Ano letivo ${yNewYear} iniciado! Importe a nova rotina abaixo. ✨`);
+      setYConfirm("");
+      setShowYearPanel(false);
+      await loadAgenda(childId);
+      await loadYear(childId);
+      importRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setMsg("Os dados mudaram (outra aba atualizou o ano). Recarregue.");
+      } else {
+        setMsg(err instanceof Error ? err.message : "Falha ao iniciar novo ano.");
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -295,7 +378,78 @@ export default function CriancasPage() {
         {msg && <p className="muted" role="status">{msg}</p>}
 
         {childId && (
-          <div className="card" style={{ marginBottom: 16, borderLeft: "4px solid var(--tertiary)" }} aria-label="Importar rotina">
+          <div className="card" style={{ marginBottom: 16 }} aria-label="Ano letivo">
+            <h2>Ano letivo 🎓</h2>
+            {yearBusy && !yearInfo ? (
+              <p className="muted">Carregando ano letivo…</p>
+            ) : yearInfo ? (
+              <p className="muted">
+                Ano letivo {yearInfo.school_year}
+                {yearInfo.grade_level ? ` · ${yearInfo.grade_level}` : ""}
+                {yearInfo.school_name ? ` · ${yearInfo.school_name}` : ""}
+              </p>
+            ) : (
+              <p className="muted">Não foi possível carregar o ano letivo.</p>
+            )}
+            {!showYearPanel && (
+              <button type="button" className="btn-secondary" disabled={yearBusy || !yearInfo} onClick={openYearPanel}>
+                Iniciar novo ano letivo
+              </button>
+            )}
+            {showYearPanel && yearInfo && (
+              <div ref={yearPanelRef} tabIndex={-1} aria-label="Iniciar novo ano letivo" style={{ marginTop: 12, borderTop: "1px solid #eef2f7", paddingTop: 12 }}>
+                <h3 style={{ margin: "0 0 8px" }}>Revisão do ano {yearInfo.school_year}</h3>
+                <p aria-live="polite">
+                  {yearInfo.counts.schedules} aulas, {yearInfo.counts.activities} atividades extras,{" "}
+                  {yearInfo.counts.homeworks} tarefas e {yearInfo.counts.images} fotos serão excluídas DEFINITIVAMENTE.
+                </p>
+                <p className="muted">
+                  Atenção: não há como desfazer. A disponibilidade do responsável e o código da criança serão mantidos.
+                </p>
+                <form onSubmit={rolloverYear}>
+                  <label htmlFor="y-new-year">Novo ano</label>
+                  <input
+                    id="y-new-year" type="number" value={yNewYear}
+                    onChange={(e) => setYNewYear(Number(e.target.value) || 0)}
+                    style={{ width: "100%" }} required
+                  />
+                  <label htmlFor="y-new-grade">Nova série</label>
+                  <input
+                    id="y-new-grade" type="text" value={yNewGrade}
+                    onChange={(e) => setYNewGrade(e.target.value)}
+                    placeholder="Ex.: 8º ano" style={{ width: "100%" }}
+                  />
+                  <label htmlFor="y-new-school">Nova escola</label>
+                  <input
+                    id="y-new-school" type="text" value={yNewSchool}
+                    onChange={(e) => setYNewSchool(e.target.value)}
+                    placeholder="Ex.: Escola Y" style={{ width: "100%" }}
+                  />
+                  <label htmlFor="y-confirm">Digite INICIAR {yNewYear} para confirmar</label>
+                  <input
+                    id="y-confirm" type="text" value={yConfirm}
+                    onChange={(e) => setYConfirm(e.target.value)}
+                    autoComplete="off" style={{ width: "100%" }}
+                  />
+                  <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                    <button
+                      className="btn-primary"
+                      disabled={busy || yearBusy || yConfirm !== `INICIAR ${yNewYear}`}
+                    >
+                      Encerrar {yearInfo.school_year} e iniciar {yNewYear}
+                    </button>
+                    <button type="button" className="btn-secondary" onClick={() => setShowYearPanel(false)}>
+                      Cancelar
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+        )}
+
+        {childId && (
+          <div ref={importRef} id="import-card" className="card" style={{ marginBottom: 16, borderLeft: "4px solid var(--tertiary)" }} aria-label="Importar rotina">
             <h2>Importar rotina por foto ou texto ✨</h2>
             <p className="muted">Cole a grade/horários ou fotografe o bilhete — a IA preenche aulas, atividades e seus horários livres.</p>
             <form onSubmit={importRoutine}>

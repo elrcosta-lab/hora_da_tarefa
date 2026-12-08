@@ -21,6 +21,12 @@ function fmt(iso?: string | null) {
   return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+// RF-26.13: opções de ano quando ainda não há overview (últimos 3 anos)
+function fallbackSchoolYears(): number[] {
+  const y = new Date().getFullYear();
+  return [y, y - 1, y - 2];
+}
+
 export default function TarefasPage() {
   return (
     <Suspense>
@@ -43,6 +49,11 @@ function TarefasInner() {
   const [dSubject, setDSubject] = useState("");
   const [dStatus, setDStatus] = useState("");
   const [dQ, setDQ] = useState("");
+  // RF-26.13: filtro por ano letivo ("" = todos; default = ano vigente da criança)
+  const [fYear, setFYear] = useState("");
+  const [dYear, setDYear] = useState("");
+  const [yearOptions, setYearOptions] = useState<number[]>(() => fallbackSchoolYears());
+  const yearTouched = useRef(false);
   // B1: debounce 400ms — evita request por tecla e respostas fora de ordem
   useEffect(() => {
     const t = setTimeout(() => {
@@ -50,9 +61,10 @@ function TarefasInner() {
       setDSubject(fSubject);
       setDStatus(fStatus);
       setDQ(fQ);
+      setDYear(fYear);
     }, 400);
     return () => clearTimeout(t);
-  }, [fChild, fSubject, fStatus, fQ]);
+  }, [fChild, fSubject, fStatus, fQ, fYear]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [sugs, setSugs] = useState<Suggestion[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
@@ -88,10 +100,11 @@ function TarefasInner() {
     if (dSubject) p.set("subject", dSubject);
     if (dStatus) p.set("status", dStatus);
     if (dQ) p.set("q", dQ);
+    if (dYear) p.set("school_year", dYear);
     const res = await api<{ items: Item[]; total: number }>(`/homeworks?${p}`, { signal } as RequestInit);
     setItems(res.items);
     setTotal(res.total);
-  }, [dChild, dSubject, dStatus, dQ]);
+  }, [dChild, dSubject, dStatus, dQ, dYear]);
 
   useEffect(() => {
     if (!msg) return;
@@ -131,6 +144,36 @@ function TarefasInner() {
       });
     return () => ctl.abort();
   }, [load, router]);
+
+  // RF-26.13: default = ano vigente da criança selecionada; sem criança = sem filtro
+  useEffect(() => {
+    if (!getAccess()) return;
+    yearTouched.current = false;
+    if (!dChild) {
+      setYearOptions(fallbackSchoolYears());
+      setFYear("");
+      setDYear("");
+      return;
+    }
+    let cancelled = false;
+    api<{ school_year: number; years_with_homeworks: number[] }>(`/children/${dChild}/school-year`)
+      .then((info) => {
+        if (cancelled || yearTouched.current) return;
+        const cur = new Date().getFullYear();
+        const opts = Array.from(
+          new Set([...(info.years_with_homeworks || []), info.school_year, cur])
+        ).sort((a, b) => b - a);
+        setYearOptions(opts.length > 0 ? opts : fallbackSchoolYears());
+        setFYear(String(info.school_year));
+        setDYear(String(info.school_year));
+      })
+      .catch(() => {
+        if (!cancelled) setYearOptions(fallbackSchoolYears());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dChild]);
 
   // deep-link do calendário (?task=<id>): abre o detalhe direto
   const deepTask = searchParams.get("task");
@@ -330,11 +373,15 @@ function TarefasInner() {
               <option value="">Todos os status</option>
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}
             </select>
+            <select aria-label="Filtrar por ano letivo" value={fYear} onChange={(e) => { yearTouched.current = true; setFYear(e.target.value); }}>
+              <option value="">Todos os anos</option>
+              {yearOptions.map((y) => <option key={y} value={String(y)}>{y}</option>)}
+            </select>
             <input
               type="text" placeholder="Buscar no enunciado…" aria-label="Busca"
               value={fQ} onChange={(e) => setFQ(e.target.value)} style={{ flex: 1, minWidth: 160 }}
             />
-            <button className="btn-secondary" onClick={() => { setFChild(""); setFSubject(""); setFStatus(""); setFQ(""); }}>
+            <button className="btn-secondary" onClick={() => { setFChild(""); setFSubject(""); setFStatus(""); setFQ(""); setFYear(""); setDYear(""); yearTouched.current = false; }}>
               Limpar
             </button>
           </div>
