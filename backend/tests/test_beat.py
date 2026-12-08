@@ -55,9 +55,18 @@ def _jpeg():
     return buf.getvalue()
 
 
-def _make_overdue_homework(client, user_id, due="2020-01-01"):
+def _past_due(days_ago=5):
+    """Passado relativo a hoje (SP): time-bomb fixo (ex. 2020/2026-09) degradava
+    a extração e dessincronizava o tick do scheduled_for (wall-clock)."""
+    from datetime import timedelta
+
+    return (datetime.now(TZ).date() - timedelta(days=days_ago)).isoformat()
+
+
+def _make_overdue_homework(client, user_id, days_ago=5):
     from app.schemas.extraction import ExtractionResult
 
+    due = _past_due(days_ago)
     c = client
     h, _ = make_auth(c, name="Beat")
     cid = c.post("/v1/children", json={"name": "Ana"}, headers=h).json()["id"]
@@ -70,8 +79,7 @@ def _make_overdue_homework(client, user_id, due="2020-01-01"):
         rec, _ = get_or_create_homework(_jpeg(), child_id=cid, created_by_user_id=user_id)
         run_extraction(rec["homework_id"])
     # data passada só entra por edição manual (extração rejeita); simula tarefa vencida
-    if due and due < "2026-01-01":
-        update_homework_fields(rec["homework_id"], due_at=due)
+    update_homework_fields(rec["homework_id"], due_at=due)
     return rec["homework_id"]
 
 
@@ -86,7 +94,9 @@ def test_tick_marks_overdue_and_dispatches():
     hid = _make_overdue_homework(c, u["user_id"])
 
     delivered = []
-    out = B.run_beat_tick(now=datetime(2026, 9, 26, 12, 0, tzinfo=TZ),
+    # tick no relógio real: schedule_for_homework carimba scheduled_for com o
+    # wall-clock; tick fixo no passado nunca alcançava esses lembretes (sent=0)
+    out = B.run_beat_tick(now=datetime.now(TZ),
                           sender=lambda chat, text: delivered.append((chat, text)))
     assert hid in out["overdue"]
     assert get_homework(hid)["status"] == "atrasada"
@@ -107,7 +117,7 @@ def test_sender_failure_retries_then_fails_without_killing_tick():
     def boom(chat, text):
         raise RuntimeError("Bot API fora")
 
-    now = datetime(2026, 9, 26, 12, 0, tzinfo=TZ)
+    now = datetime.now(TZ)
     for i in range(3):
         out = B.run_beat_tick(now=now, sender=boom)
         assert out["errors"] >= 1
@@ -172,7 +182,7 @@ def test_beat_tick_polling_sender_delivers_due():
     try:
         from app.core.config import get_settings
 
-        out = B.run_beat_tick(now=datetime(2026, 9, 26, 12, 0, tzinfo=TZ),
+        out = B.run_beat_tick(now=datetime.now(TZ),
                               sender=B._select_sender(get_settings()))
     finally:
         os.environ.pop("TELEGRAM_LIVE_SEND", None)
