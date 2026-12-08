@@ -10,6 +10,11 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB}"
 os.environ.setdefault("JWT_SECRET", "test-secret-32-chars-min-0123456789")
 # NUNCA a chave real: Settings lê .env do repo; testes usam dummy (falha rápida 401)
 os.environ["OPENROUTER_API_KEY"] = "sk-or-v1-test-dummy-key"
+# A5: .env local fixa OPENROUTER_MODEL=...:free (custo 0) e o Settings lê .env;
+# sem o pin, test_usage falha (0.0 != 0.0001). Fixa o default do código ANTES
+# de qualquer import de app.* — nenhum outro teste depende do valor do .env
+# (todos os usos em testes comparam dinamicamente com get_settings()).
+os.environ["OPENROUTER_MODEL"] = "meta/muse-spark-1.3-contributor"
 # A4: backdoor de bytes só nos testes
 os.environ["ALLOW_TEST_BYTES"] = "true"
 # storage local isolado por padrão (test_storage.py sobrescreve por teste)
