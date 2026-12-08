@@ -89,6 +89,7 @@ def list_homeworks_view(child_id: str | None = None, status: str | None = None,
                         due_after: str | None = None, q: str | None = None,
                         sort: str = "created_at",
                         page: int = 1, page_size: int = 20,
+                        school_year: int | None = None,
                         owner: str = Depends(get_current_user_id)):
     if child_id is not None:
         if R.get_child(child_id) is None:
@@ -99,11 +100,13 @@ def list_homeworks_view(child_id: str | None = None, status: str | None = None,
     page_size = max(1, min(page_size, 100))
     # A4: total via COUNT + página via LIMIT/OFFSET (sem carregar tudo)
     total = count_homeworks(child_id=child_id, owner_user_id=owner, status=status_list,
-                            subject=subject, due_before=due_before, due_after=due_after, q=q)
+                            subject=subject, due_before=due_before, due_after=due_after, q=q,
+                            school_year=school_year)
     start = (page - 1) * page_size
     page_items = list_homeworks(child_id=child_id, owner_user_id=owner, status=status_list,
                                 subject=subject, due_before=due_before, due_after=due_after,
-                                q=q, sort=sort, limit=page_size, offset=start)
+                                q=q, sort=sort, limit=page_size, offset=start,
+                                school_year=school_year)
     return {
         "items": [
             {

@@ -122,7 +122,11 @@ def get_or_create_homework(image_bytes: bytes, child_id: str, hint_text: str | N
             hw = s.get(Homework, dup.homework_id)
             return _to_dict(hw), True
         hid = str(uuid.uuid4())
+        from app.models import Child as _Child
+
+        _child = s.get(_Child, child_id)
         hw = Homework(id=hid, child_id=child_id, created_by_user_id=created_by_user_id,
+                      school_year=_child.school_year if _child is not None else None,
                       status="pendente",
                       extraction_status="processando",
                       extraction_json={"meta": {"image_sha256": sha, "hint_text": hint_text}})
@@ -147,7 +151,7 @@ def get_homework(homework_id: str) -> dict | None:
 
 def _filtered_homeworks_query(s, child_id=None, owner_user_id=None, status=None,
                               subject=None, due_before=None, due_after=None,
-                              q=None, sort="created_at"):
+                              q=None, sort="created_at", school_year=None):
     """Filtros combinados (RF-12) aplicados no SQL. Base de list/count (A4)."""
     from datetime import datetime as _dt
     from datetime import timedelta as _td
@@ -185,6 +189,8 @@ def _filtered_homeworks_query(s, child_id=None, owner_user_id=None, status=None,
         needle = f"%{q.lower()}%"
         query = query.filter(or_(func.lower(Homework.title).like(needle),
                                  func.lower(Homework.statement).like(needle)))
+    if school_year is not None:
+        query = query.filter(Homework.school_year == school_year)
     reverse = (sort or "created_at").startswith("-")
     key = (sort or "created_at").lstrip("-")
     if key == "due_at":
@@ -201,7 +207,8 @@ def list_homeworks(child_id: str | None = None, owner_user_id: str | None = None
                    status: list[str] | None = None, subject: str | None = None,
                    due_before: str | None = None, due_after: str | None = None,
                    q: str | None = None, sort: str = "created_at",
-                   limit: int | None = None, offset: int = 0) -> list[dict]:
+                   limit: int | None = None, offset: int = 0,
+                   school_year: int | None = None) -> list[dict]:
     """Lista com filtros combinados (RF-12). due_* aceitam YYYY-MM-DD ou ISO; q busca em title/statement.
 
     A2: filtros no SQL (antes era full scan + filtro em Python).
@@ -210,7 +217,8 @@ def list_homeworks(child_id: str | None = None, owner_user_id: str | None = None
     with session_scope() as s:
         query = _filtered_homeworks_query(
             s, child_id=child_id, owner_user_id=owner_user_id, status=status,
-            subject=subject, due_before=due_before, due_after=due_after, q=q, sort=sort)
+            subject=subject, due_before=due_before, due_after=due_after, q=q, sort=sort,
+            school_year=school_year)
         if limit is not None:
             query = query.limit(max(0, int(limit))).offset(max(0, int(offset)))
         items = [_to_dict(hw) for hw in query.all()]
@@ -220,12 +228,13 @@ def list_homeworks(child_id: str | None = None, owner_user_id: str | None = None
 def count_homeworks(child_id: str | None = None, owner_user_id: str | None = None,
                     status: list[str] | None = None, subject: str | None = None,
                     due_before: str | None = None, due_after: str | None = None,
-                    q: str | None = None) -> int:
+                    q: str | None = None, school_year: int | None = None) -> int:
     """Total com os mesmos filtros da listagem (A4: sem carregar as linhas)."""
     with session_scope() as s:
         query = _filtered_homeworks_query(
             s, child_id=child_id, owner_user_id=owner_user_id, status=status,
-            subject=subject, due_before=due_before, due_after=due_after, q=q)
+            subject=subject, due_before=due_before, due_after=due_after, q=q,
+            school_year=school_year)
         return query.order_by(None).count()
 
 
@@ -512,6 +521,7 @@ def run_extraction(homework_id: str, client=None) -> dict | None:
                 continue
             nid = str(uuid.uuid4())
             sib = Homework(id=nid, child_id=hw.child_id, created_by_user_id=hw.created_by_user_id,
+                           school_year=hw.school_year,
                            status="pendente", extraction_status="processando",
                            extraction_json={"meta": {"image_sha256": extra.meta.get("image_sha256"),
                                                      "sibling_of": homework_id}})
