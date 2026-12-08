@@ -49,6 +49,14 @@ def _setup(client):
     return h, cid
 
 
+def _future_due(days_ahead=30):
+    """Futuro relativo a hoje (SP): due fixo passado degradava a extração."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    return (datetime.now(ZoneInfo("America/Sao_Paulo")).date() + timedelta(days=days_ahead)).isoformat()
+
+
 def _upload(client, h, cid, seed=0, **over):
     with patch("app.services.vision_openrouter.extract_homework", return_value=_mk_result(**over)):
         r = client.post("/v1/homeworks/upload",
@@ -69,7 +77,9 @@ def test_low_confidence_task_is_editable_and_review_clears():
 
     r = client.patch(f"/v1/homeworks/{hid}", json={
         "subject": "Matemática", "title": "Lista de frações",
-        "statement": "Ex 1 a 10, pág. 42", "due_at": "2026-09-25",
+        # futuro relativo: due fixo 2026-09 (passado) zerava o horizonte das
+        # sugestões e o teste esperava len(s) > 0
+        "statement": "Ex 1 a 10, pág. 42", "due_at": _future_due(30),
         "estimated_minutes": 40, "priority": 2,
     }, headers=h)
     assert r.status_code == 200, r.text
