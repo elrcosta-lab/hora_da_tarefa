@@ -52,6 +52,14 @@ class ActivityIn(BaseModel):
     location: str | None = None
 
 
+class RolloverIn(BaseModel):
+    from_year: int
+    school_year: int
+    grade_level: str | None = None
+    school_name: str | None = None
+    confirm: str
+
+
 @router.post("", status_code=201)
 def create_child_view(payload: ChildIn, owner: str = Depends(get_current_user_id)):
     try:
@@ -164,6 +172,49 @@ def revoke_access_code_view(child_id: str, owner: str = Depends(get_current_user
         return _err("CHILD_NOT_FOUND", "Criança não encontrada.", 404)
     except CA.NoAccessCode:
         return _err("CHILD_ACCESS_NOT_FOUND", "Criança sem código de acesso.", 404)
+
+
+@router.get("/{child_id}/school-year", status_code=200)
+def get_school_year_view(child_id: str, owner: str = Depends(get_current_user_id)):
+    """RF-26.2: prévia do ano letivo (dono-only, sem mutação, sem rate limit dedicado)."""
+    from app.tasks import school_year as SY
+
+    denied = _owned_or_error(child_id, owner)
+    if denied is not None:
+        return denied
+    try:
+        return SY.get_school_year_overview(child_id)
+    except SY.NotFound:
+        return _err("CHILD_NOT_FOUND", "Criança não encontrada.", 404)
+
+
+@router.post("/{child_id}/school-year/rollover", status_code=200,
+             dependencies=[Depends(limit(5, 3600, key="user", prefix="roll-hour"))])
+def rollover_school_year_view(child_id: str, payload: RolloverIn,
+                              owner: str = Depends(get_current_user_id)):
+    """RF-26.3: encerra o ano e inicia o próximo (dono-only, confirmação digitada)."""
+    from app.tasks import school_year as SY
+
+    denied = _owned_or_error(child_id, owner)
+    if denied is not None:
+        return denied
+    try:
+        return SY.rollover_school_year(
+            child_id, from_year=payload.from_year, school_year=payload.school_year,
+            grade_level=payload.grade_level, school_name=payload.school_name,
+            confirm=payload.confirm)
+    except SY.NotFound:
+        return _err("CHILD_NOT_FOUND", "Criança não encontrada.", 404)
+    except SY.ConfirmMismatch as exc:
+        return _err("CONFIRM_MISMATCH", str(exc), 400,
+                    details={"expected_year": payload.school_year})
+    except SY.YearOutOfRange as exc:
+        return _err("YEAR_OUT_OF_RANGE", str(exc), 400, details={"min": 2000, "max": 2100})
+    except SY.Validation as exc:
+        return _err("VALIDATION_ERROR", str(exc), 400)
+    except SY.Conflict as exc:
+        return _err("SCHOOL_YEAR_CONFLICT", "Ano letivo divergente.", 409,
+                    details={"reason": exc.reason, "current_year": exc.current_year})
 
 
 @router.post("/{child_id}/routine/import", status_code=201,
