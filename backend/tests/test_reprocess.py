@@ -36,10 +36,15 @@ def _jpeg():
 
 
 def _ok_result():
+    from datetime import timedelta
+
     from app.schemas.extraction import ExtractionResult
 
+    # futuro relativo: due fixo 2026-09 virou passado e a extração passou a
+    # degradar para baixa_confianca (due rejeitado), quebrando o == "ok"
+    future = (datetime.now(TZ).date() + timedelta(days=30)).isoformat()
     return ExtractionResult(is_homework=True, subject="Matemática", title="T", statement="S",
-                            due_at="2026-09-25", estimated_minutes=30, priority=1,
+                            due_at=future, estimated_minutes=30, priority=1,
                             confidence=0.9, needs_review=False, extraction_status="ok", meta={})
 
 

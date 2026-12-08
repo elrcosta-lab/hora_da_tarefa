@@ -27,14 +27,20 @@ def _img_bytes(fmt="JPEG", size=(800, 600), color=(200, 220, 255)):
 
 
 def _mock_success():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
     from app.schemas.extraction import ExtractionResult
 
+    # futuro relativo: due fixo 2026-09 virou passado e a extração passou a
+    # degradar para baixa_confianca (due rejeitado), quebrando o == "ok"
+    future = (datetime.now(ZoneInfo("America/Sao_Paulo")).date() + timedelta(days=30)).isoformat()
     return ExtractionResult(
         is_homework=True,
         subject="Matemática",
         title="Lista de frações",
         statement="Resolver os exercícios 1 a 10 da página 42.",
-        due_at="2026-09-25",
+        due_at=future,
         estimated_minutes=40,
         priority=2,
         confidence=0.91,

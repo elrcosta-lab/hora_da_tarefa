@@ -56,8 +56,13 @@ def test_upload_persists_bytes_outside_process_memory(tmp_path, monkeypatch):
     img = Image.new("RGB", (800, 600), (9, 9, 9))
     buf = io.BytesIO()
     img.save(buf, format="JPEG")
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    # futuro relativo: due fixo passado era degradado para baixa_confianca
+    future = (datetime.now(ZoneInfo("America/Sao_Paulo")).date() + timedelta(days=30)).isoformat()
     ok = ExtractionResult(is_homework=True, subject="Mat", title="T", statement="S",
-                          due_at="2026-09-25", estimated_minutes=30, priority=1,
+                          due_at=future, estimated_minutes=30, priority=1,
                           confidence=0.9, needs_review=False, extraction_status="ok", meta={})
     with patch("app.services.vision_openrouter.extract_homework", return_value=ok) as m:
         r = client.post("/v1/homeworks/upload",
