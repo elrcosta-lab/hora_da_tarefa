@@ -1,36 +1,41 @@
 # HANDOFF — ano-letivo-reset
 
 ## Estado da Sessão
-- Papel atual: TEST_WRITER (TDD RED, será delegado ao @build)
-- Status: EM_ANDAMENTO
-- Último checkpoint git: 82e41df (branch feat/ano-letivo-reset criada desta base)
+- Papel atual: VALIDATOR
+- Status: CONCLUÍDO
+- Último checkpoint git: ee803b8 (5 commits na branch feat/ano-letivo-reset; docs em commit pendente)
 
 ## Progresso
 - [x] REQUIREMENTS_ENGINEER
 - [x] SPEC_WRITER
-- [ ] TEST_WRITER
-- [ ] IMPLEMENTER
-- [ ] REFACTORER
-- [ ] ARCHITECTURE_REVIEWER
-- [ ] VALIDATOR
-
-## Decisões de spec (aprovadas, 92/100)
-- D-A: grade_level/school_name null/vazio preservam valor atual
-- D-B: anos 2000..2100 (400 YEAR_OUT_OF_RANGE); textos teto 120 chars
-- D-C: bytes_purged = soma de size_bytes + images_purge_failed (divergência intencional do delete_user, que conta chaves)
-- Ordem de erros: 429 → 404/403 → 422 → 400 faixa → 400 confirm → 409 FROM_YEAR_STALE → 409 YEAR_NOT_AHEAD → 400 tamanho
+- [x] TEST_WRITER
+- [x] IMPLEMENTER
+- [x] REFACTORER (nada a refatorar; serviço escrito uma vez, sem duplicação — QA/auditoria não apontaram)
+- [x] ARCHITECTURE_REVIEWER
+- [x] VALIDATOR
 
 ## Decisões Pendentes
-- Nenhuma (decisões de produto fechadas em 2026-12-08: excluir tarefas, limpar grade+atividades, sem snapshot, marcar/filtrar por ano)
+- Nenhuma. Dívida registrada (não bloqueia): A1 (checar dono dentro do serviço, defense-in-depth), A2 (teto p/ `confirm` — conflita com 400 byte-exato da spec, exige decisão), time-bombs de data fixa em testes de beat/filters/extraction/usage (PR separado), `mkdir -p /tmp/opencode` no comando de teste do container.
 
 ## Blockers
-- API local hora-da-tarefa-api-1 Exited (137) há 13 dias — provável OOM (limite 384M); resolver antes do e2e local
-- pytest indisponível no host (sem módulo pytest) — usar container api ou venv para suíte backend
+- Nenhum. API local segue Exited (137/OOM, limite 384M) — validação feita via container efêmero da mesma imagem; subir limite temporário local p/ e2e manual antes do go-live (sem commitar).
 
 ## Arquivos Modificados
-- /home/emerson/.opencode/plan/ano-letivo-reset.md (novo, fora do repo)
+- backend/alembic/versions/0015_school_year.py (novo, commit 73c90e1)
+- backend/app/models/child.py (commit 73c90e1)
+- backend/app/models/homework.py (commit 73c90e1)
+- backend/app/tasks/school_year.py (novo, commit 7c14f23)
+- backend/tests/regression/test_school_year_rollover.py (novo, 23 testes, commit 757dcce)
+- backend/tests/regression/__init__.py (novo, commit 757dcce)
+- backend/app/api/children.py (commit 757dcce)
+- backend/app/api/homeworks.py (commit 5097749)
+- backend/app/tasks/extract.py (commit 5097749)
+- frontend/app/criancas/page.tsx (commit ee803b8)
+- frontend/app/tarefas/page.tsx (commit ee803b8)
+- PRD.md, SPECS.md, README.md, design/SCREENS.md (commit pendente)
+- HANDOFF.md (este arquivo, commit pendente)
 
 ## Próximo Passo Concreto
-1. Gerar artefato de domínio (domain-analyst) em /home/emerson/.opencode/plan/ano-letivo-reset-domain.md
-2. Delegar SPEC ao @spec em /home/emerson/.opencode/plan/ano-letivo-reset-spec.md
-3. Implementar migração 0015 + serviço + rotas (TDD) + frontend
+1. Commitar docs + HANDOFF (comando na Task 10 do plano)
+2. Abrir PR `feat/ano-letivo-reset → main` (NÃO mergear sem revisão humana)
+3. Antes do go-live: 1 rollover manual real (2 etapas + confirmação) + 1 re-upload pós-rollover (QA recomendação 3)

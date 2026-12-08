@@ -152,7 +152,7 @@ flowchart LR
 - Fuso: armazenar `timestamptz` (UTC); timezone do usuário em `user.timezone` (default `America/Sao_Paulo`).
 - Enums nativos do Postgres.
 - Dados de menor: ver §10 (LGPD) — nenhum dado sensível do menor além do necessário.
-- **Persistência ativa (F0, 2026-09-22):** stores in-memory removidos; `app/tasks/*` operam via SQLAlchemy (`app/core/db.py`, sessão curta por operação, retorno em dicts) sobre **Postgres 16** (prod/compose) ou **sqlite** (dev/testes via `DATABASE_URL`). Alembic `0001–0014`: núcleo (`0001`), notificações (`0002`), `app_user` + vínculo Telegram (`0003`), escopo por dono (`0004`), consentimento LGPD (`0005`), refresh tokens (`0006–0007`), disponibilidade do responsável (`0008–0009`), expiração do código de vínculo (`0010`), papel admin (`0011`), status da conta p/ aprovação RF-24 (`0012`, backfill `approved`), acesso da criança p/ RF-25 (`0013`, `child_access`; `0014`, `code_lookup` HMAC p/ busca O(1)). Imagens via `StorageProvider` (`app/core/storage.py`: `local` em dev/testes, `s3`/MinIO no compose com `STORAGE_BACKEND=s3`); `homework_image` persiste metadados + `expires_at` (retenção RNF-09/11 via `purge_expired_images`).
+- **Persistência ativa (F0, 2026-09-22):** stores in-memory removidos; `app/tasks/*` operam via SQLAlchemy (`app/core/db.py`, sessão curta por operação, retorno em dicts) sobre **Postgres 16** (prod/compose) ou **sqlite** (dev/testes via `DATABASE_URL`). Alembic `0001–0015`: núcleo (`0001`), notificações (`0002`), `app_user` + vínculo Telegram (`0003`), escopo por dono (`0004`), consentimento LGPD (`0005`), refresh tokens (`0006–0007`), disponibilidade do responsável (`0008–0009`), expiração do código de vínculo (`0010`), papel admin (`0011`), status da conta p/ aprovação RF-24 (`0012`, backfill `approved`), acesso da criança p/ RF-25 (`0013`, `child_access`; `0014`, `code_lookup` HMAC p/ busca O(1)), ano letivo p/ RF-26 (`0015`, `child.school_year` NOT NULL + `homework.school_year` + índice composto). Imagens via `StorageProvider` (`app/core/storage.py`: `local` em dev/testes, `s3`/MinIO no compose com `STORAGE_BACKEND=s3`); `homework_image` persiste metadados + `expires_at` (retenção RNF-09/11 via `purge_expired_images`).
 
 ### 2.2 Enums
 
@@ -208,6 +208,7 @@ CREATE TYPE notification_status AS ENUM ('scheduled','sent','failed','cancelled'
 | birth_date | date | NULL | idade p/ calibrar duração |
 | grade_level | text | NULL | ex.: "6º ano" |
 | school_name | text | NULL | |
+| school_year | int | NOT NULL default ano corrente (America/Sao_Paulo) | ano letivo vigente (RF-26, migração `0015`) |
 | timezone | text | NOT NULL default 'America/Sao_Paulo' | |
 | active | bool | default true | |
 | created_at / updated_at | timestamptz | NOT NULL | |
@@ -268,6 +269,7 @@ CHECK (`end_time` > `start_time`). UNIQUE(child_id, weekday, start_time, subject
 | extraction_confidence | numeric(4,3) | NULL 0–1 | confiança global |
 | extraction_json | jsonb | NULL | saída bruta/validada da IA |
 | source | text | 'telegram','web','api' | |
+| school_year | int | NULL (legado pré-0015) | ano letivo da tarefa (RF-26, migração `0015`); novas tarefas nascem carimbadas com `child.school_year` |
 | scheduled_start | timestamptz | NULL | slot escolhido |
 | scheduled_end | timestamptz | NULL | |
 | completed_at | timestamptz | NULL | |
@@ -275,7 +277,7 @@ CHECK (`end_time` > `start_time`). UNIQUE(child_id, weekday, start_time, subject
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
-Índices: `(child_id, status)`, `(child_id, due_at)`, GIN em `extraction_json`.
+Índices: `(child_id, status)`, `(child_id, due_at)`, `(child_id, school_year)` (RF-26), GIN em `extraction_json`.
 
 ### 2.9 `homework_image`
 
@@ -671,6 +673,18 @@ genérico (anti-oráculo); código nunca em claro fora da resposta de geração,
 | POST | `/children/:id/access-code` | Dono gera/regenera (201, código retornado **uma vez**); 403 cross-account, 404 sem criança |
 | GET | `/children/:id/access-code` | Metadados (`active/revoked/last_login_at/...`); nunca o código |
 | DELETE | `/children/:id/access-code` | Revoga (invalida login e tokens emitidos); 404 `CHILD_ACCESS_NOT_FOUND` sem credencial |
+
+### 3.13 Ano letivo (RF-26)
+
+Encerra o ano de UMA criança e inicia o próximo em transação única. Reset **irreversível**: exclui tarefas do ano encerrado (com imagens, sugestões e logs vinculados) e toda a grade + atividades; preserva `parent_availability`, `child_access` e `notification_settings`. Trava de concorrência via `from_year` + confirmação digitada byte-exata.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/children/:id/school-year` | Prévia sem mutação: `{child_id, school_year, grade_level, school_name, counts{schedules,activities,homeworks,images,notifications}, years_with_homeworks[]}`; 403 cross-account, 404 sem criança |
+| POST | `/children/:id/school-year/rollover` | `{from_year, school_year, grade_level?, school_name?, confirm=="INICIAR {school_year}"}` → `{child_id, school_year, deleted{schedules,activities,homeworks,images,suggestions,notifications}, bytes_purged, images_purge_failed, availability_preserved:true}`; `from_year != school_year vigente` → 409 `SCHOOL_YEAR_CONFLICT` sem mutação; confirm divergente → 400; anos fora de 2000..2100 → 400; 5/hora por usuário (429 + `Retry-After`); purge de bytes pós-commit |
+| GET | `/homeworks?school_year=` | Filtro opcional por ano (list + count consistentes); sem o parâmetro, comportamento inalterado |
+
+Novas tarefas nascem carimbadas (`homework.school_year = child.school_year` no `get_or_create_homework`); o dedupe por `sha256` não ressuscita tarefa excluída.
 
 ---
 
@@ -1500,6 +1514,7 @@ Implementação: `slowapi`/Redis token bucket. Resposta `429` com `Retry-After`.
 - **RF-15** Proteger rotas por dono e aplicar rate limiting.
 - **RF-24** Exigir aprovação do admin antes de liberar conta nova (`pending` → `approved`/`rejected`; login, vínculo Telegram e bot bloqueados até aprovação).
 - **RF-25** Acesso da criança por código: login sem e-mail em `/crianca`, visualização somente leitura de todas as tarefas em `/crianca/tarefas`, token JWT isolado `type="child_access"`, código gerado/revogável pelo responsável (§2.14, §3.12, §10.5).
+- **RF-26** Reset de ano letivo: encerrar o ano de uma criança e iniciar o próximo (exclusão definitiva das tarefas/grade/atividades do ano encerrado + filtro por ano; sem snapshot) (§2.5, §2.8, §3.13, §10.5).
 
 ---
 
@@ -1547,3 +1562,5 @@ Implementação: `slowapi`/Redis token bucket. Resposta `429` com `Retry-After`.
 > v1.8 (2026-10-04): RF-25 fixes de UX (código exibido após gerar; fallback de cópia sem clipboard API p/ HTTP; `/crianca/tarefas` oculta `concluída` — só apresentação, API inalterada); auditoria 4ª rodada com A5–A7 verificados; deploy VPS com `0013`–`0014`; testes 182 (28 arquivos).
 >
 > v1.9 (2026-10-04): prazo da tarefa no **início** da aula da matéria — `infer_due_from_grade` retorna o start da próxima aula (não mais 23:59) e data explícita da foto é ajustada por `snap_due_to_grade` (fallback 23:59 sem aula casando); testes da inferência atualizados + 2 novos.
+>
+> v1.10 (2026-12-08): **RF-26** — reset de ano letivo: migração `0015` (`child.school_year` NOT NULL + `homework.school_year` + índice composto); `POST /v1/children/:id/school-year/rollover` (trava `from_year`, confirmação digitada `INICIAR {ano}`, rate limit 5/h, purge de bytes pós-commit) + `GET school-year` (prévia) + filtro `?school_year=` em `GET /v1/homeworks`; UI em `/criancas` (fluxo 2 etapas) e seletor de ano em `/tarefas`; testes 209 (29 arquivos, `tests/regression/`); QA `RELEASE APPROVED WITH RISKS` (11 falhas pré-existentes fora do diff) + auditoria focada sem bloqueadores.

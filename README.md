@@ -2,7 +2,7 @@
 
 SaaS que organiza a lição de casa dos filhos de ponta a ponta: o responsável envia a **foto da tarefa** (app web ou Telegram), a IA extrai matéria/prazo/enunciado, o motor sugere o melhor horário livre (grade + atividades + sono) e o bot lembra e cobra a conclusão.
 
-> **Status:** beta na VPS · **Versão docs:** 1.9 (2026-10-04) · **Docs:** [PRD](PRD.md) (produto) · [SPECS](SPECS.md) (técnica) · [Go-Live](docs/GO-LIVE.md) (runbook) · [Auditoria](AUDITORIA.md) (segurança) · [Telas](design/SCREENS.md) (Stitch)
+> **Status:** beta na VPS · **Versão docs:** 1.10 (2026-12-08) · **Docs:** [PRD](PRD.md) (produto) · [SPECS](SPECS.md) (técnica) · [Go-Live](docs/GO-LIVE.md) (runbook) · [Auditoria](AUDITORIA.md) (segurança) · [Telas](design/SCREENS.md) (Stitch)
 
 ## Stack
 
@@ -25,11 +25,11 @@ SaaS que organiza a lição de casa dos filhos de ponta a ponta: o responsável 
 │   │   ├── api/       # routers FastAPI (auth, homeworks, children, child, suggestions, notifications, usage, admin, telegram)
 │   │   ├── bot/       # handlers Telegram + polling + API HTTP (httpx)
 │   │   ├── core/      # config, security (JWT/Argon2id), db, ratelimit, storage
-│   │   ├── models/    # AppUser, Child (+ChildAccess), SchoolSchedule, Activity, Homework, SuggestionSlot, Notify…
+│   │   ├── models/    # AppUser, Child (+ChildAccess, school_year), SchoolSchedule, Activity, Homework (+school_year), SuggestionSlot, Notify…
 │   │   ├── services/  # vision_openrouter, scheduling, textnorm
-│   │   └── tasks/     # extract, routine, notify, users, admin, beat, child_access (persistência via SQLAlchemy)
-│   ├── alembic/versions/  # migrations 0001–0014 (0014: lookup O(1) do código da criança)
-│   └── tests/         # 28 arquivos de teste, 182 testes (pytest)
+│   │   └── tasks/     # extract, routine, school_year (rollover RF-26), notify, users, admin, beat, child_access (persistência via SQLAlchemy)
+│   ├── alembic/versions/  # migrations 0001–0015 (0015: ano letivo `school_year`)
+│   └── tests/         # 29 arquivos de teste, 209 testes (pytest, `tests/regression/` p/ RF-26)
 ├── ai/prompts/        # system prompt da extração
 ├── design/SCREENS.md  # telas de referência (Stitch)
 ├── docker-compose.yml # postgres + redis + minio + api + web + caddy
@@ -51,7 +51,7 @@ docker compose up -d --build
 ## Testes
 
 ```bash
-PYTHONPATH=backend python3 -m pytest backend/tests -q   # 182 testes, sem IA (mocks)
+PYTHONPATH=backend python3 -m pytest backend/tests -q   # 209 testes, sem IA (mocks)
 ```
 
 Integração IA live é manual/noturna (`OPENROUTER_API_KEY` + fixtures sem PII) — ver SPECS §9.2.

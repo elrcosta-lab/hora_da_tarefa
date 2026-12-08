@@ -160,6 +160,7 @@ O produto é **assistivo, não substitutivo**: a IA propõe, o responsável conf
 | RF-14 | Multi-responsável e papéis | Should | Médio |
 | RF-24 | Aprovação de contas pelo admin (conta nova pendente) | Must | Alto |
 | RF-25 | Acesso da criança por código (visualização somente leitura) | Must | Alto |
+| RF-26 | Reset de ano letivo (encerrar ano e iniciar o próximo) | Must | Alto |
 
 ### 3.3 Pós-MVP (Should remanescente + Could + futuro)
 
@@ -398,6 +399,24 @@ Foto nova nasce `pendente` (+ `extraction_status=processando`); extração OK pr
 
 **Fora de escopo (RF-25):** criança concluir/agendar/editar tarefas; login por e-mail/senha; gamificação (RF-22); push para a criança (RF-19).
 
+### RF-26 — Reset de Ano Letivo (M)
+
+**Descrição:** Quando a criança passa de ano, o responsável encerra o ano letivo vigente e inicia o próximo (nova série/escola/grade/atividades) em um fluxo guiado de 2 etapas na tela `/criancas`. O reset é **definitivo e irreversível**: exclui as tarefas do ano encerrado (com fotos, sugestões de horário e lembretes vinculados) e apaga grade escolar + atividades extras; preserva disponibilidade do responsável, código de acesso da criança e preferências de notificação.
+
+**Regras:**
+- **Prévia antes de confirmar:** `GET /v1/children/:id/school-year` mostra ano vigente, série/escola e contagens exatas do que será excluído; dois GETs não alteram nada.
+- **Confirmação explícita:** `POST .../school-year/rollover` exige `from_year` igual ao ano vigente (protege contra aba antiga/duplo clique → `409` sem apagar nada) e `confirm` byte-exato `INICIAR {novoAno}` digitado pelo responsável; rate limit de 5/hora.
+- **Escopo do apagamento:** somente tarefas com `school_year` do ano encerrado (ou legado sem carimbo) daquela criança; nada de outra criança ou de outro ano é tocado. Tarefa criada após o rollover já nasce com o ano novo; a lista `/tarefas` ganha filtro por ano (padrão: ano vigente).
+- **Irreversibilidade comunicada:** a UI exibe as contagens, o aviso "não há como desfazer" e o que será mantido; após o sucesso, sugere importar a rotina do novo ano.
+
+**Critérios de aceite:**
+- Rollover válido atualiza ano/série/escola e zera grade, atividades e tarefas do ano encerrado da criança.
+- Tarefas de outro ano/criança, disponibilidade, código de acesso e preferências permanecem intactos.
+- `from_year` divergente ou confirmação inválida → erro sem nenhum efeito colateral.
+- Nova tarefa pós-rollover carrega o novo ano; filtro por ano lista somente o ano pedido.
+
+**Fora de escopo (RF-26):** snapshot/restauração do ano anterior; reset em lote; correção de série sem reset; relatórios por ano letivo.
+
 ---
 
 ## 5. Requisitos Não-Funcionais
@@ -574,7 +593,7 @@ sequenceDiagram
 ### 8.3 Banco de Dados
 
 - **Produção:** PostgreSQL 16 (Docker). **Dev/testes:** SQLite permitido.
-- **Modelo de dados (implementado):** `app_user` (+ `refresh_token`, vínculo Telegram, papel admin, `status` p/ RF-24), `child` (+ `child_access`: código da criança p/ RF-25, hash Argon2id + lookup HMAC), `school_schedule`, `activity`, `parent_availability`, `homework`, `homework_image`, `suggestion_slot`, `notification_setting`, `notification_log` (migrations Alembic `0001–0014`).
+- **Modelo de dados (implementado):** `app_user` (+ `refresh_token`, vínculo Telegram, papel admin, `status` p/ RF-24), `child` (+ `school_year` p/ RF-26, `child_access`: código da criança p/ RF-25, hash Argon2id + lookup HMAC), `school_schedule`, `activity`, `parent_availability`, `homework` (+ `school_year` p/ RF-26), `homework_image`, `suggestion_slot`, `notification_setting`, `notification_log` (migrations Alembic `0001–0015`).
 - **Isolamento:** toda query escopada por dono (`child.owner_user_id` / `homework.created_by_user_id`) e, quando aplicável, `child_id`; conta cruzada recebe 403.
 
 ### 8.4 Fila / Agendador
@@ -693,6 +712,7 @@ sequenceDiagram
 | 1.7 | 2026-10-04 | OpenCode | RF-25: acesso da criança por código de 8 chars Crockford (~40 bits, Argon2id, revogável) em `/crianca`, visualização somente leitura de todas as tarefas, token JWT isolado `type="child_access"` (sessão 2h), rate limit estrito; persona/jornada de Miguel atualizadas; correções pós-auditoria (lookup HMAC O(1), TTL 120 min, lockout justo) |
 | 1.8 | 2026-10-04 | OpenCode | RF-25 fixes de UX: código exibido após gerar (ordem `loadAccess`→`setShownCode`), fallback de cópia sem clipboard API (HTTP), `/crianca/tarefas` oculta `concluída`; auditoria 4ª rodada com A5–A7 corrigidos; deploy VPS (migrações `0013`–`0014`) |
 | 1.9 | 2026-10-04 | OpenCode | Prazo da tarefa no horário da grade: data explícita e inferência caem no **início** da aula da matéria (fallback 23:59 sem aula casando) — fim do "Entrega 23:59" padrão |
+| 1.10 | 2026-12-08 | OpenCode | RF-26: reset de ano letivo (rollover irreversível com prévia + confirmação digitada, filtro por ano); migração `0015`; testes 209 (29 arquivos); QA com 11 falhas pré-existentes fora do diff + auditoria focada sem bloqueadores |
 
 ---
 
