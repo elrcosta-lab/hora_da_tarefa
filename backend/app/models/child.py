@@ -1,6 +1,7 @@
 """child + school_schedule + activity (SPECS §2.5 §2.6 §2.7)."""
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy import DateTime
@@ -17,6 +18,11 @@ def _uuid():
     return str(uuid.uuid4())
 
 
+def _current_sp_year() -> int:
+    """Ano vigente em America/Sao_Paulo (RF-26.1/INV-14; nunca UTC, nunca child.timezone)."""
+    return datetime.now(ZoneInfo("America/Sao_Paulo")).year
+
+
 class Child(Base):
     __tablename__ = "child"
 
@@ -27,6 +33,7 @@ class Child(Base):
     grade_level: Mapped[str | None] = mapped_column(Text, nullable=True)
     school_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     timezone: Mapped[str] = mapped_column(Text, nullable=False, default="America/Sao_Paulo")
+    school_year: Mapped[int] = mapped_column(Integer, nullable=False, default=_current_sp_year)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

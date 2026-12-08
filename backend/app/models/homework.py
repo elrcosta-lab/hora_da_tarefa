@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, Numeric, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, Numeric, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -20,9 +20,13 @@ def _uuid():
 
 class Homework(Base):
     __tablename__ = "homework"
+    __table_args__ = (
+        Index("ix_homework_child_school_year", "child_id", "school_year"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     child_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    school_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     subject: Mapped[str | None] = mapped_column(Text, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
