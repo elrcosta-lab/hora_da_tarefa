@@ -16,6 +16,18 @@ from unittest.mock import patch
 
 from tests.conftest import make_auth
 
+from zoneinfo import ZoneInfo
+
+_SP = ZoneInfo("America/Sao_Paulo")
+
+
+def _day(offset: int) -> str:
+    """Data relativa a hoje (SP) YYYY-MM-DD: datas fixas 2026-09 viravam passado
+    e a extração degradava due→None (filtros por período retornavam 0)."""
+    from datetime import datetime, timedelta
+
+    return (datetime.now(_SP).date() + timedelta(days=offset)).isoformat()
+
 
 @pytest.fixture(autouse=True)
 def _clean():
@@ -37,7 +49,7 @@ def _mk_result(**over):
     from app.schemas.extraction import ExtractionResult
 
     base = dict(is_homework=True, subject="Matemática", title="Lista de frações",
-                statement="Resolver ex 1 a 10", due_at="2026-09-25",
+                statement="Resolver ex 1 a 10", due_at=_day(30),
                 estimated_minutes=30, priority=1, confidence=0.9,
                 needs_review=False, extraction_status="ok", meta={})
     base.update(over)
@@ -66,12 +78,10 @@ def test_filters_combine_status_subject_q_period_sort():
     h, cid = _setup(client)
     from app.tasks.extract import update_homework_fields
 
-    # uploads com due futuro (extração rejeita passado); cenário fixo via edição manual
-    h1 = _upload(client, h, cid, seed=1, subject="Matemática", title="Lista de frações", due_at="2099-01-01")
-    h2 = _upload(client, h, cid, seed=2, subject="Português", title="Redação sustentabilidade", due_at="2099-01-01")
-    update_homework_fields(h1, due_at="2026-09-25")
-    update_homework_fields(h2, due_at="2026-09-20")
-    h3 = _upload(client, h, cid, seed=3, subject="Matemática", title="Prova final", due_at="2026-09-28")
+    # uploads com due futuro (extração rejeita passado); cenário relativo, sem edição manual
+    h1 = _upload(client, h, cid, seed=1, subject="Matemática", title="Lista de frações", due_at=_day(5))
+    h2 = _upload(client, h, cid, seed=2, subject="Português", title="Redação sustentabilidade", due_at=_day(10))
+    h3 = _upload(client, h, cid, seed=3, subject="Matemática", title="Prova final", due_at=_day(20))
     client.patch(f"/v1/homeworks/{h3}/status", json={"status": "agendada"}, headers=h)
     client.patch(f"/v1/homeworks/{h3}/status", json={"status": "em_andamento"}, headers=h)
     client.patch(f"/v1/homeworks/{h3}/status", json={"status": "concluida"}, headers=h)
@@ -84,9 +94,9 @@ def test_filters_combine_status_subject_q_period_sort():
     assert r.json()["total"] == 1
     r = client.get("/v1/homeworks", params={"status": "pendente,agendada"}, headers=h)
     assert r.json()["total"] == 2
-    r = client.get("/v1/homeworks", params={"due_before": "2026-09-21"}, headers=h)
+    r = client.get("/v1/homeworks", params={"due_before": _day(7)}, headers=h)
     assert r.json()["total"] == 1
-    r = client.get("/v1/homeworks", params={"due_after": "2026-09-26"}, headers=h)
+    r = client.get("/v1/homeworks", params={"due_after": _day(15)}, headers=h)
     assert r.json()["total"] == 1
     r = client.get("/v1/homeworks", params={"subject": "Matemática", "status": "concluida"}, headers=h)
     assert r.json()["total"] == 1
