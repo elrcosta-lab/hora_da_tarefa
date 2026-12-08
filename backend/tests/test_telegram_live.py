@@ -64,6 +64,22 @@ def _jpeg(color=(1, 2, 3)):
     return buf.getvalue()
 
 
+def _future_due(days_ahead=30):
+    """Futuro relativo a hoje (SP): due fixo passado degradava a extração."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    return (datetime.now(ZoneInfo("America/Sao_Paulo")).date() + timedelta(days=days_ahead)).isoformat()
+
+
+def _past_due(days_ago=2):
+    """Passado relativo a hoje (SP): vencido só entra por edição manual."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    return (datetime.now(ZoneInfo("America/Sao_Paulo")).date() - timedelta(days=days_ago)).isoformat()
+
+
 def test_photo_download_failure_creates_nothing():
     _link(601)
     c = _client()
@@ -177,6 +193,8 @@ def test_live_flush_calls_send_message(monkeypatch):
 
 
 def test_dispatch_delivers_to_linked_owner_once():
+    from datetime import timedelta
+
     from app.schemas.extraction import ExtractionResult
     from app.tasks import notify as N
     from app.tasks import users as U
@@ -187,8 +205,10 @@ def test_dispatch_delivers_to_linked_owner_once():
     from app.tasks import routine as R
 
     cid = R.create_child("Ana")["id"]
+    # futuro relativo na extração (passado fixo era degradado para due=None,
+    # sem o atraso); o vencido entra depois via edição manual
     ok = ExtractionResult(is_homework=True, subject="Mat", title="Lista de frações",
-                          statement="S", due_at="2026-09-25", estimated_minutes=30,
+                          statement="S", due_at=_future_due(30), estimated_minutes=30,
                           priority=1, confidence=0.9, needs_review=False,
                           extraction_status="ok", meta={})
     with patch("app.services.vision_openrouter.extract_homework", return_value=ok):
@@ -196,21 +216,30 @@ def test_dispatch_delivers_to_linked_owner_once():
 
         rec, _ = get_or_create_homework(_jpeg(), child_id=cid, created_by_user_id=u["user_id"])
         run_extraction(rec["homework_id"])
+    hid = rec["homework_id"]
+    from app.tasks.extract import update_homework_fields
+
+    # vencida via edição manual (extração rejeita passado) + reagenda o atraso
+    update_homework_fields(hid, due_at=_past_due(2))
+    N.schedule_for_homework(hid)
 
     sent_texts = []
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    N.dispatch_due(now=datetime(2026, 9, 26, 12, 0, tzinfo=ZoneInfo("America/Sao_Paulo")),
+    # dispatch no relógio real: scheduled_for é carimbado com wall-clock;
+    # now fixo no passado nunca alcançava esses lembretes (0 enviados)
+    now = datetime.now(ZoneInfo("America/Sao_Paulo"))
+    N.dispatch_due(now=now,
                    sender=lambda chat_id, text: sent_texts.append((chat_id, text)))
     assert len(sent_texts) >= 2
     assert all(chat == 604 for chat, _ in sent_texts)
     assert any("Lista de frações" in t or "Mat" in t for _, t in sent_texts)
     # segunda passada não reenvia
-    N.dispatch_due(now=datetime(2026, 9, 26, 12, 0, tzinfo=ZoneInfo("America/Sao_Paulo")),
+    N.dispatch_due(now=now,
                    sender=lambda chat_id, text: sent_texts.append((chat_id, text)))
     assert len(sent_texts) >= 2
     n_before = len(sent_texts)
-    N.dispatch_due(now=datetime(2026, 9, 27, 12, 0, tzinfo=ZoneInfo("America/Sao_Paulo")),
+    N.dispatch_due(now=now + timedelta(days=1),
                    sender=lambda chat_id, text: sent_texts.append((chat_id, text)))
     assert len(sent_texts) == n_before
